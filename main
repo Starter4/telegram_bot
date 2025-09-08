@@ -1,5 +1,5 @@
 import json
-from telegram import Update
+from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
 # Файл для збереження бази
@@ -20,102 +20,86 @@ def save_db(db):
 
 db = load_db()
 
-# Команда /start
+# Клавіатура
+main_keyboard = ReplyKeyboardMarkup(
+    [
+        [KeyboardButton("📋 Список ключів")],
+        [KeyboardButton("➕ Додати"), KeyboardButton("✏️ Редагувати")],
+        [KeyboardButton("🗑 Видалити")]
+    ],
+    resize_keyboard=True
+)
+
+# /start
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Привіт! Я бот-словник 📘\n\n"
-        "Доступні команди:\n"
-        "/add ключ - текст → додати\n"
-        "/edit ключ - новий текст → редагувати\n"
-        "/delete ключ → видалити\n"
-        "/list → показати всі ключі\n\n"
-        "Просто напиши слово — я дам відповідь 😉"
+        "Вибери дію з меню нижче 👇",
+        reply_markup=main_keyboard
     )
 
-# Додавання нового запису
-async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = " ".join(context.args)
-    if "-" not in text:
-        await update.message.reply_text("❌ Використовуй формат:\n/add ключ - текст")
-        return
-    key, value = text.split("-", 1)
-    key = key.strip().lower()
-    value = value.strip()
+# Обробка кнопок
+async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.strip()
 
-    if key in db:
-        await update.message.reply_text(f"⚠️ Ключ '{key}' вже існує. Використай /edit для редагування.")
-        return
+    if text == "📋 Список ключів":
+        if not db:
+            await update.message.reply_text("📂 База порожня.")
+        else:
+            keys = "\n".join(f"• {k}" for k in db.keys())
+            await update.message.reply_text(f"📋 Список ключів:\n{keys}")
 
-    db[key] = value
-    save_db(db)
-    await update.message.reply_text(f"✅ Додано:\n{key} → {value}")
+    elif text == "➕ Додати":
+        await update.message.reply_text("Введи новий запис у форматі:\nключ - текст")
 
-# Редагування існуючого запису
-async def edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = " ".join(context.args)
-    if "-" not in text:
-        await update.message.reply_text("❌ Використовуй формат:\n/edit ключ - новий текст")
-        return
-    key, value = text.split("-", 1)
-    key = key.strip().lower()
-    value = value.strip()
+    elif text == "✏️ Редагувати":
+        await update.message.reply_text("Введи у форматі:\nключ - новий текст")
 
-    if key not in db:
-        await update.message.reply_text(f"❌ Ключ '{key}' не знайдено.")
-        return
+    elif text == "🗑 Видалити":
+        await update.message.reply_text("Введи ключ, який треба видалити")
 
-    db[key] = value
-    save_db(db)
-    await update.message.reply_text(f"✏️ Відредаговано:\n{key} → {value}")
-
-# Видалення запису
-async def delete(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not context.args:
-        await update.message.reply_text("❌ Використовуй формат:\n/delete ключ")
-        return
-
-    key = " ".join(context.args).strip().lower()
-
-    if key not in db:
-        await update.message.reply_text(f"❌ Ключ '{key}' не знайдено.")
-        return
-
-    del db[key]
-    save_db(db)
-    await update.message.reply_text(f"🗑 Видалено ключ '{key}'")
-
-# Список усіх ключів
-async def list_keys(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not db:
-        await update.message.reply_text("📂 База порожня.")
-        return
-
-    keys = "\n".join(f"• {k}" for k in db.keys())
-    await update.message.reply_text(f"📋 Список ключів:\n{keys}")
-
-# Відповідь на повідомлення (звичайний текст)
-async def reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.strip().lower()
-    text = " ".join(text.split())  # прибираємо зайві пробіли/табуляції
-
-    if text in db:
-        await update.message.reply_text(db[text])
     else:
-        await update.message.reply_text("❓ Я не знаю цього слова.\nДодай його командою /add ключ - текст")
+        # Спроба розпізнати як операцію
+        if "-" in text:
+            key, value = text.split("-", 1)
+            key = key.strip().lower()
+            value = value.strip()
+
+            if update.message.reply_to_message:
+                pass  # (можна зробити розширений логіку з reply, але для простоти лишаємо так)
+
+            # Якщо ключ існує — редагування
+            if key in db:
+                db[key] = value
+                save_db(db)
+                await update.message.reply_text(f"✏️ Оновлено:\n{key} → {value}")
+            else:
+                # Якщо немає — додаємо
+                db[key] = value
+                save_db(db)
+                await update.message.reply_text(f"✅ Додано:\n{key} → {value}")
+        else:
+            # Якщо користувач хоче видалити
+            k = text.lower()
+            if k in db:
+                del db[k]
+                save_db(db)
+                await update.message.reply_text(f"🗑 Видалено ключ '{k}'")
+            else:
+                # Звичайний пошук
+                if k in db:
+                    await update.message.reply_text(db[k])
+                else:
+                    await update.message.reply_text("❓ Не знаю цього слова.\nСпробуй додати через ➕ Додати")
 
 # Основна функція
 def main():
-    # 🔑 Встав свій токен від BotFather
     TOKEN = "8474625102:AAHdOHxdKghHJbFyl2Mna-oZi_PonMQxjls"
 
     app = Application.builder().token(TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("add", add))
-    app.add_handler(CommandHandler("edit", edit))
-    app.add_handler(CommandHandler("delete", delete))
-    app.add_handler(CommandHandler("list", list_keys))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, reply))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, menu_handler))
 
     app.run_polling()
 

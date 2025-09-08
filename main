@@ -106,7 +106,7 @@ async def reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # Основна функція
 def main():
     # 🔑 Встав свій токен від BotFather
-    TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"
+    TOKEN = "8474625102:AAHdOHxdKghHJbFyl2Mna-oZi_PonMQxjls"
 
     app = Application.builder().token(TOKEN).build()
 

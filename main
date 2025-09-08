@@ -1,0 +1,123 @@
+import json
+from telegram import Update
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
+
+# Файл для збереження бази
+DB_FILE = "database.json"
+
+# Завантаження бази
+def load_db():
+    try:
+        with open(DB_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+# Збереження бази
+def save_db(db):
+    with open(DB_FILE, "w", encoding="utf-8") as f:
+        json.dump(db, f, ensure_ascii=False, indent=2)
+
+db = load_db()
+
+# Команда /start
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "Привіт! Я бот-словник 📘\n\n"
+        "Доступні команди:\n"
+        "/add ключ - текст → додати\n"
+        "/edit ключ - новий текст → редагувати\n"
+        "/delete ключ → видалити\n"
+        "/list → показати всі ключі\n\n"
+        "Просто напиши слово — я дам відповідь 😉"
+    )
+
+# Додавання нового запису
+async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = " ".join(context.args)
+    if "-" not in text:
+        await update.message.reply_text("❌ Використовуй формат:\n/add ключ - текст")
+        return
+    key, value = text.split("-", 1)
+    key = key.strip().lower()
+    value = value.strip()
+
+    if key in db:
+        await update.message.reply_text(f"⚠️ Ключ '{key}' вже існує. Використай /edit для редагування.")
+        return
+
+    db[key] = value
+    save_db(db)
+    await update.message.reply_text(f"✅ Додано:\n{key} → {value}")
+
+# Редагування існуючого запису
+async def edit(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = " ".join(context.args)
+    if "-" not in text:
+        await update.message.reply_text("❌ Використовуй формат:\n/edit ключ - новий текст")
+        return
+    key, value = text.split("-", 1)
+    key = key.strip().lower()
+    value = value.strip()
+
+    if key not in db:
+        await update.message.reply_text(f"❌ Ключ '{key}' не знайдено.")
+        return
+
+    db[key] = value
+    save_db(db)
+    await update.message.reply_text(f"✏️ Відредаговано:\n{key} → {value}")
+
+# Видалення запису
+async def delete(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("❌ Використовуй формат:\n/delete ключ")
+        return
+
+    key = " ".join(context.args).strip().lower()
+
+    if key not in db:
+        await update.message.reply_text(f"❌ Ключ '{key}' не знайдено.")
+        return
+
+    del db[key]
+    save_db(db)
+    await update.message.reply_text(f"🗑 Видалено ключ '{key}'")
+
+# Список усіх ключів
+async def list_keys(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not db:
+        await update.message.reply_text("📂 База порожня.")
+        return
+
+    keys = "\n".join(f"• {k}" for k in db.keys())
+    await update.message.reply_text(f"📋 Список ключів:\n{keys}")
+
+# Відповідь на повідомлення (звичайний текст)
+async def reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.strip().lower()
+    text = " ".join(text.split())  # прибираємо зайві пробіли/табуляції
+
+    if text in db:
+        await update.message.reply_text(db[text])
+    else:
+        await update.message.reply_text("❓ Я не знаю цього слова.\nДодай його командою /add ключ - текст")
+
+# Основна функція
+def main():
+    # 🔑 Встав свій токен від BotFather
+    TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"
+
+    app = Application.builder().token(TOKEN).build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("add", add))
+    app.add_handler(CommandHandler("edit", edit))
+    app.add_handler(CommandHandler("delete", delete))
+    app.add_handler(CommandHandler("list", list_keys))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, reply))
+
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()

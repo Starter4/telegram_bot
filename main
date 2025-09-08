@@ -1,11 +1,10 @@
 import json
-from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
-from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
+from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
+from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
 
 # Файл для збереження бази
 DB_FILE = "database.json"
 
-# Завантаження бази
 def load_db():
     try:
         with open(DB_FILE, "r", encoding="utf-8") as f:
@@ -13,84 +12,155 @@ def load_db():
     except FileNotFoundError:
         return {}
 
-# Збереження бази
 def save_db(db):
     with open(DB_FILE, "w", encoding="utf-8") as f:
         json.dump(db, f, ensure_ascii=False, indent=2)
 
 db = load_db()
 
-# Клавіатура
+# Клавіатури
 main_keyboard = ReplyKeyboardMarkup(
     [
-        [KeyboardButton("📋 Список ключів")],
-        [KeyboardButton("➕ Додати"), KeyboardButton("✏️ Редагувати")],
-        [KeyboardButton("🗑 Видалити")]
+        [KeyboardButton("📋 Список")],
+        [KeyboardButton("✏️ Редагування")]
     ],
+    resize_keyboard=True
+)
+
+edit_keyboard = ReplyKeyboardMarkup(
+    [
+        [KeyboardButton("➕ Додати/Редагувати")],
+        [KeyboardButton("🗑 Видалити")],
+        [KeyboardButton("🔙 Назад")]
+    ],
+    resize_keyboard=True
+)
+
+back_keyboard = ReplyKeyboardMarkup(
+    [[KeyboardButton("🔙 Назад")]],
     resize_keyboard=True
 )
 
 # /start
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data["mode"] = None
     await update.message.reply_text(
         "Привіт! Я бот-словник 📘\n\n"
         "Вибери дію з меню нижче 👇",
         reply_markup=main_keyboard
     )
 
-# Обробка кнопок
+# 📋 Список з Inline-кнопками
+async def send_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not db:
+        await update.message.reply_text("📂 База порожня.")
+        return
+
+    for key, value in db.items():
+        keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("✏️ Редагувати", callback_data=f"edit:{key}"),
+                InlineKeyboardButton("🗑 Видалити", callback_data=f"delete:{key}")
+            ]
+        ])
+        await update.message.reply_text(f"🔑 {key}\n📄 {value}", reply_markup=keyboard)
+
+# Inline-кнопки (edit/delete)
+async def inline_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    data = query.data
+
+    if data.startswith("delete:"):
+        key = data.split(":", 1)[1]
+        if key in db:
+            del db[key]
+            save_db(db)
+            await query.edit_message_text(f"🗑 Видалено ключ: {key}")
+        else:
+            await query.edit_message_text(f"❌ Ключ '{key}' не знайдено.")
+
+    elif data.startswith("edit:"):
+        key = data.split(":", 1)[1]
+        context.user_data["mode"] = "edit_inline"
+        context.user_data["edit_key"] = key
+        await query.message.reply_text(f"✏️ Введи новий текст для ключа '{key}':", reply_markup=back_keyboard)
+
+# Обробка звичайного тексту
 async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text.strip()
+    mode = context.user_data.get("mode")
 
-    if text == "📋 Список ключів":
-        if not db:
-            await update.message.reply_text("📂 База порожня.")
-        else:
-            keys = "\n".join(f"• {k}" for k in db.keys())
-            await update.message.reply_text(f"📋 Список ключів:\n{keys}")
+    # --- Головне меню ---
+    if text == "📋 Список":
+        await send_list(update, context)
 
-    elif text == "➕ Додати":
-        await update.message.reply_text("Введи новий запис у форматі:\nключ - текст")
+    elif text == "✏️ Редагування":
+        context.user_data["mode"] = "edit_menu"
+        await update.message.reply_text("Меню редагування 🔧", reply_markup=edit_keyboard)
 
-    elif text == "✏️ Редагувати":
-        await update.message.reply_text("Введи у форматі:\nключ - новий текст")
+    elif text == "➕ Додати/Редагувати":
+        context.user_data["mode"] = "add_edit"
+        await update.message.reply_text(
+            "Тепер у режимі ➕ Додати/Редагувати.\nВведи у форматі:\nключ - текст",
+            reply_markup=back_keyboard
+        )
 
     elif text == "🗑 Видалити":
-        await update.message.reply_text("Введи ключ, який треба видалити")
+        context.user_data["mode"] = "delete"
+        await update.message.reply_text(
+            "Тепер у режимі 🗑 Видалення.\nВведи ключ, який треба видалити",
+            reply_markup=back_keyboard
+        )
+
+    elif text == "🔙 Назад":
+        context.user_data["mode"] = None
+        await update.message.reply_text("⬅️ Повернувся в головне меню", reply_markup=main_keyboard)
+
+    # --- Виконання дій ---
+    elif mode == "add_edit":
+        if "-" not in text:
+            await update.message.reply_text("❌ Формат: ключ - текст")
+            return
+        key, value = text.split("-", 1)
+        key, value = key.strip().lower(), value.strip()
+
+        if key in db:
+            action = "Оновлено"
+        else:
+            action = "Додано"
+
+        db[key] = value
+        save_db(db)
+        await update.message.reply_text(f"✅ {action}:\n{key} → {value}\n\nВведи ще або натисни 🔙 Назад.")
+
+    elif mode == "delete":
+        key = text.lower()
+        if key not in db:
+            await update.message.reply_text(f"❌ Ключ '{key}' не знайдено.\nВведи інший або натисни 🔙 Назад.")
+            return
+        del db[key]
+        save_db(db)
+        await update.message.reply_text(f"🗑 Видалено ключ '{key}'.\n\nВведи ще або натисни 🔙 Назад.")
+
+    elif mode == "edit_inline":
+        key = context.user_data.get("edit_key")
+        if not key:
+            await update.message.reply_text("❌ Помилка: ключ не знайдено.")
+            return
+        db[key] = text.strip()
+        save_db(db)
+        context.user_data["mode"] = None
+        context.user_data["edit_key"] = None
+        await update.message.reply_text(f"✏️ Оновлено:\n{key} → {db[key]}", reply_markup=main_keyboard)
 
     else:
-        # Спроба розпізнати як операцію
-        if "-" in text:
-            key, value = text.split("-", 1)
-            key = key.strip().lower()
-            value = value.strip()
-
-            if update.message.reply_to_message:
-                pass  # (можна зробити розширений логіку з reply, але для простоти лишаємо так)
-
-            # Якщо ключ існує — редагування
-            if key in db:
-                db[key] = value
-                save_db(db)
-                await update.message.reply_text(f"✏️ Оновлено:\n{key} → {value}")
-            else:
-                # Якщо немає — додаємо
-                db[key] = value
-                save_db(db)
-                await update.message.reply_text(f"✅ Додано:\n{key} → {value}")
+        # Якщо не в режимі — це пошук
+        k = text.lower()
+        if k in db:
+            await update.message.reply_text(db[k])
         else:
-            # Якщо користувач хоче видалити
-            k = text.lower()
-            if k in db:
-                del db[k]
-                save_db(db)
-                await update.message.reply_text(f"🗑 Видалено ключ '{k}'")
-            else:
-                # Звичайний пошук
-                if k in db:
-                    await update.message.reply_text(db[k])
-                else:
-                    await update.message.reply_text("❓ Не знаю цього слова.\nСпробуй додати через ➕ Додати")
+            await update.message.reply_text("❓ Не знаю цього слова.\nДодай його через ✏️ Редагування → ➕ Додати/Редагувати")
 
 # Основна функція
 def main():
@@ -99,6 +169,7 @@ def main():
     app = Application.builder().token(TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CallbackQueryHandler(inline_handler))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, menu_handler))
 
     app.run_polling()
